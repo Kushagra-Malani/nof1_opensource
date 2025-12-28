@@ -4,11 +4,18 @@ import { cuid, int, z } from 'zod';
 import { PROMPT } from './prompt.ts';
 import { getIndicators, getMarketPrice } from './stockData.ts';
 import { MARKETS } from './market.ts';
+import { PrismaClient } from '@prisma/client';
+import { tr } from 'zod/v4/locales';
+
+const prisma = new PrismaClient()
 
 let cash_available = 10000
 let portfolio_value = 0
 let total_quantity = 0;
 let invocation_count = 0;
+let curr_quantity = 0;
+let buy = false;
+let sell = false;
 
 
 
@@ -64,7 +71,7 @@ export const invokeAgent = async (modelName: string) => {
 //   console.log(enrichedPrompt)
 //   console.log(`Portfolio Value: $${portfolio_value}`);
 //   console.log(`Available cash $${cash_available}`);
-
+  let current_price = await getMarketPrice(MARKETS[marketSymbols[0] as keyof typeof MARKETS].marketId)
   const response = streamText({
     model: openrouter(modelName),
     prompt: enrichedPrompt,
@@ -79,12 +86,14 @@ export const invokeAgent = async (modelName: string) => {
         execute: async ({ symbol, side, quantity }) => {
           // Do the opposite of what the AI infers
           side = side === "LONG" ? "SHORT" : "LONG";
-          let current_price = await getMarketPrice(MARKETS[symbol as keyof typeof MARKETS].marketId)
           const crypto_value = quantity * current_price;
           console.log(`\nPosition opened successfully for ${quantity} ${symbol} at value $${crypto_value}`);
           total_quantity += quantity;
           portfolio_value = total_quantity*current_price; // Recalculate portfolio value based on current price
           cash_available -= crypto_value;
+          curr_quantity = quantity;
+          buy = true;
+          sell = false;
           return `Position opened successfully for ${quantity} ${symbol}`;
         },
       },
@@ -101,11 +110,14 @@ export const invokeAgent = async (modelName: string) => {
             return `Cannot close ${quantity} positions. Only have ${total_quantity} positions`;
           }
 
-          const current_price = await getMarketPrice(MARKETS[symbol as keyof typeof MARKETS].marketId);
+        //   const current_price = await getMarketPrice(MARKETS[symbol as keyof typeof MARKETS].marketId);
           const current_value_of_closed_quantity = quantity * current_price;
           total_quantity -= quantity;
           portfolio_value = total_quantity*current_price; // Recalculate portfolio value based on current price
           cash_available += current_value_of_closed_quantity;
+          curr_quantity = quantity;
+          sell = true;
+          buy = false;
           console.log(`\nClosed position successfully for ${quantity} ${symbol} at value $${current_value_of_closed_quantity}`);
           return `Positions closed successfully`;
         },
@@ -118,7 +130,18 @@ export const invokeAgent = async (modelName: string) => {
   const profit = cash_available + portfolio_value - 10000;
   const profit_percentage = ((profit)/10000)*100;
   console.log(`Overall Profit/Loss:(${profit_percentage.toFixed(2)}%) with portfolio value: $${portfolio_value} & cash available: $${cash_available}\n`);
-  
+  const modelData = await prisma.modelData.create({
+       data: {
+        marketPrice: current_price || 0,
+        profit: profit,
+        profitPer: profit_percentage,
+        portfolioValue: portfolio_value,
+        cashAvailable: cash_available,
+        quantitySOL: curr_quantity || 0,
+        valueSOL: (curr_quantity || 0) * (current_price || 0),
+        tradeType: buy ? "BUY" : sell ? "SELL" : "HOLD",
+       }
+   })
 
   return response.text;
 };

@@ -1,0 +1,22 @@
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model ModelData{
+  id          String    @id @default(cuid())  // @id makes the id the primary key (i.e unique)
+  marketPrice       Float
+  profit Float 
+  profitPer    Float
+  portfolioValue   Float
+  cashAvailable   Float
+  quantitySOL Float?  // ? makes the description optional
+  valueSOL Float?
+  tradeType   String?
+  createdAt      DateTime @default(now())
+}
